@@ -2,6 +2,7 @@ package com.imagefashion.dsr;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Intent;
@@ -14,6 +15,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -215,6 +217,7 @@ public class MainActivity extends Activity {
                 if (!wantsCamera) { r.deny(); return; }
                 if (has(Manifest.permission.CAMERA)) { r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}); return; }
                 pagePermission = r;
+                getSharedPreferences("dsr", MODE_PRIVATE).edit().putBoolean("camAsked", true).apply();
                 requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PAGE);
             });
         }
@@ -354,16 +357,42 @@ public class MainActivity extends Activity {
         if (req == REQ_GEO && geoCallback != null) {
             geoCallback.invoke(geoOrigin, ok, false);
             geoCallback = null;
-            if (!ok) toast("Location is required. Please allow Location for Image DSR in phone Settings.");
+            if (!ok) blockedHelp(Manifest.permission.ACCESS_FINE_LOCATION, "Location");
         } else if (req == REQ_CAMERA_PAGE && pagePermission != null) {
             if (ok) pagePermission.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
             else pagePermission.deny();
             pagePermission = null;
+            if (!ok) blockedHelp(Manifest.permission.CAMERA, "Camera");
         } else if (req == REQ_CAMERA_FILE) {
             if (ok) openCamera();
             else if (fileParams != null) openPicker(fileParams);
             else finishFile(null);
+            if (!ok) blockedHelp(Manifest.permission.CAMERA, "Camera");
         }
+    }
+
+    // "Don't allow" was chosen before (or "Don't ask again"): Android no longer shows its Allow box, so the
+    // app explains it once and opens its own page in phone Settings (Permissions > Camera / Location > Allow)
+    private void blockedHelp(String perm, String what) {
+        if (shouldShowRequestPermissionRationale(perm)) {      // just refused now, Android will ask again next time
+            toast(what + " is needed for Image DSR. Tap Allow when asked.");
+            return;
+        }
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+            .setTitle(what + " is off for Image DSR")
+            .setMessage("Tap \"Open Settings\" \u2192 Permissions \u2192 " + what + " \u2192 Allow, then come back to the app and try again.")
+            .setPositiveButton("Open Settings", (d, w) -> openAppSettings())
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void openAppSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (ActivityNotFoundException e) { toast("Open phone Settings > Apps > Image DSR > Permissions."); }
     }
 
     // ---------------------------------------------------------------------
@@ -461,6 +490,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String appVersion() { return BuildConfig.VERSION_NAME; }
+
+        // "Open Settings" button of the web app's camera / location help: this app's page in phone Settings
+        @JavascriptInterface
+        public void openAppSettings() { runOnUiThread(MainActivity.this::openAppSettings); }
+
+        // "granted" / "blocked" (asked before, Android will not ask again) / "ask"
+        @JavascriptInterface
+        public String cameraState() {
+            if (has(Manifest.permission.CAMERA)) return "granted";
+            return getSharedPreferences("dsr", MODE_PRIVATE).getBoolean("camAsked", false) && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) ? "blocked" : "ask";
+        }
 
         // "1" = block screenshots (default, login screen, everybody), "0" = allow (Admin login only)
         @JavascriptInterface
