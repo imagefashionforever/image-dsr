@@ -276,9 +276,14 @@
       let later = 0;
       try { later = +sessionStorage.getItem('dsr_s_upd_later') || 0; } catch (e) {}
       if (!(+v.build > mine) || later === +v.build) return;
-      $('banUt').innerHTML = '<b>New version of Image DSR (' + String(v.version).replace(/[^\d.]/g, '') + ')</b>Your app: ' + m[1] + '.' + m[2] + '.' + m[3] + '. Tap Update, download and install it.';
+      $('banUt').innerHTML = '<b>New version of Image DSR (' + String(v.version).replace(/[^\d.]/g, '') + ')</b>Your app: ' + m[1] + '.' + m[2] + '.' + m[3] + '. ' + (window.DSRNative && typeof window.DSRNative.installUpdate === 'function' ? 'Tap Update.' : 'Tap Update, download and install it.') + '';
       $('banU').classList.add('on');
-      $('goU').onclick = () => { location.href = APK + '?v=' + v.build; };
+      // new app (1.0.10 on): download inside the app and open Android's "update" box; older app: download as before
+      $('goU').onclick = () => {
+        const N = window.DSRNative;
+        if (N && typeof N.installUpdate === 'function') { $('banU').classList.remove('on'); N.installUpdate(new URL(APK + '?v=' + v.build, location.href).href); }
+        else location.href = APK + '?v=' + v.build;
+      };
       $('xU').onclick = () => { $('banU').classList.remove('on'); try { sessionStorage.setItem('dsr_s_upd_later', String(v.build)); } catch (e) {} };
     } catch (e) {}
   })();
