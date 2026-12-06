@@ -30,6 +30,9 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
@@ -38,6 +41,9 @@ import com.google.firebase.messaging.FirebaseMessaging;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,7 +60,7 @@ public class MainActivity extends Activity {
     static final String START_URL = "https://imagefashionforever.github.io/image-dsr/";
     static final String UA_TAG = " ImageDSRApp/" + BuildConfig.VERSION_NAME;   // the web app checks this
 
-    private static final int REQ_FILE = 11, REQ_CAMERA_PAGE = 12, REQ_CAMERA_FILE = 13, REQ_GEO = 14, REQ_NOTIF = 15;
+    private static final int REQ_FILE = 11, REQ_CAMERA_PAGE = 12, REQ_CAMERA_FILE = 13, REQ_GEO = 14, REQ_NOTIF = 15, REQ_UNKNOWN = 16;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -108,6 +114,12 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumeUpdate();          // back from "Install unknown apps" (Android may have restarted the app): install the update
     }
 
     @Override
@@ -343,6 +355,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int code, Intent data) {
         super.onActivityResult(req, code, data);
+        if (req == REQ_UNKNOWN) { resumeUpdate(); return; }
         if (req != REQ_FILE) return;
         if (code != RESULT_OK) { finishFile(null); return; }
         if (cameraPhoto != null) { finishFile(new Uri[]{cameraPhoto}); return; }
@@ -515,6 +528,125 @@ public class MainActivity extends Activity {
     }
 
     // ---------------------------------------------------------------------
+    // In-app update: "Update" downloads the new APK inside the app (progress bar) and opens Android's own
+    // "Do you want to update this app?" box straight away - no Downloads, no file to find. Same signing key and a higher
+    // version, so it installs over the old app (login / MPIN stay). Android never allows a fully silent install for an app
+    // outside the Play Store: the user taps Update once in Android's box. First time only: "Allow from this source".
+    // ---------------------------------------------------------------------
+    static final String UPDATE_HOST = "imagefashionforever.github.io";
+    private AlertDialog updDialog;
+    private ProgressBar updBar;
+    private TextView updTxt;
+
+    private File updFile() { return new File(getExternalFilesDir(null), "image-dsr-update.apk"); }
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    void startUpdate(String url) {
+        Uri u = Uri.parse(url == null ? "" : url);
+        if (!"https".equals(u.getScheme()) || !UPDATE_HOST.equals(u.getHost()) || u.getPath() == null || !u.getPath().endsWith(".apk")) return;
+        if (updDialog != null && updDialog.isShowing()) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(8), dp(22), 0);
+        updTxt = new TextView(this);
+        updTxt.setText("Downloading the new version...");
+        updBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        updBar.setMax(100);
+        updBar.setIndeterminate(true);
+        box.addView(updTxt);
+        box.addView(updBar);
+        updDialog = new AlertDialog.Builder(this).setTitle("Updating Image DSR").setView(box).setCancelable(false).show();
+        final File f = updFile();
+        new Thread(() -> {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30000);
+                c.setUseCaches(false);
+                if (c.getResponseCode() != 200) throw new Exception("HTTP " + c.getResponseCode());
+                int len = c.getContentLength();
+                try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(f)) {
+                    byte[] b = new byte[65536];
+                    int n, last = -1;
+                    long got = 0;
+                    while ((n = in.read(b)) > 0) {
+                        out.write(b, 0, n);
+                        got += n;
+                        if (len > 0) {
+                            int pc = (int) (got * 100 / len);
+                            if (pc != last) {
+                                last = pc;
+                                final int q = pc;
+                                runOnUiThread(() -> { if (updBar != null) { updBar.setIndeterminate(false); updBar.setProgress(q); updTxt.setText("Downloading the new version... " + q + "%"); } });
+                            }
+                        }
+                    }
+                }
+                runOnUiThread(() -> {
+                    closeUpd();
+                    getSharedPreferences("dsr", MODE_PRIVATE).edit().putBoolean("updWait", true).apply();
+                    installUpdate();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> { closeUpd(); toast("Download failed. Please check the internet and tap Update again."); });
+            }
+        }).start();
+    }
+
+    private void closeUpd() {
+        try { if (updDialog != null) updDialog.dismiss(); } catch (Exception ignored) { }
+        updDialog = null; updBar = null; updTxt = null;
+    }
+
+    // the downloaded APK is a newer version of this app (not a half file, not the same version)
+    @SuppressWarnings("deprecation")
+    private boolean updReady() {
+        File f = updFile();
+        if (!f.exists() || f.length() < 100000) return false;
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+            if (pi == null || !getPackageName().equals(pi.packageName)) return false;
+            long v = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return v > BuildConfig.VERSION_CODE;
+        } catch (Exception e) { return false; }
+    }
+
+    void installUpdate() {
+        if (!updReady()) { getSharedPreferences("dsr", MODE_PRIVATE).edit().putBoolean("updWait", false).apply(); return; }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            if (isFinishing()) return;
+            new AlertDialog.Builder(this)
+                .setTitle("Allow app updates (one time)")
+                .setMessage("Tap \"Open Settings\", switch on \"Allow from this source\" for Image DSR, then come back. The update then opens by itself.")
+                .setPositiveButton("Open Settings", (d, w) -> {
+                    try { startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())), REQ_UNKNOWN); }
+                    catch (Exception e) { openAppSettings(); }
+                })
+                .setNegativeButton("Later", (d, w) -> getSharedPreferences("dsr", MODE_PRIVATE).edit().putBoolean("updWait", false).apply())
+                .show();
+            return;
+        }
+        getSharedPreferences("dsr", MODE_PRIVATE).edit().putBoolean("updWait", false).apply();
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", updFile());
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "application/vnd.android.package-archive");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) { toast("Could not open the installer. Please try Update again."); }
+    }
+
+    private void resumeUpdate() {
+        if (!getSharedPreferences("dsr", MODE_PRIVATE).getBoolean("updWait", false)) {
+            File f = updFile();
+            if (f.exists() && !updReady()) f.delete();        // already installed: the old download is removed
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) return;   // still not allowed
+        installUpdate();
+    }
+
+    // ---------------------------------------------------------------------
     // window.DSRNative.* for the web app (only small, safe actions)
     // ---------------------------------------------------------------------
     private class Bridge {
@@ -527,6 +659,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String appVersion() { return BuildConfig.VERSION_NAME; }
+
+        // launcher "Update" button: download the APK in the app and open Android's update box (only from our website)
+        @JavascriptInterface
+        public void installUpdate(String url) { runOnUiThread(() -> startUpdate(url)); }
 
         // the web app could not get the location: "1" = phone Location is on; "0" = off (the Turn On box is shown)
         @JavascriptInterface
