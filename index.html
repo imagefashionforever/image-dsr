@@ -276,7 +276,7 @@
       let later = 0;
       try { later = +sessionStorage.getItem('dsr_s_upd_later') || 0; } catch (e) {}
       if (!(+v.build > mine) || later === +v.build) return;
-      $('banUt').innerHTML = '<b>New version of Image DSR (' + String(v.version).replace(/[^\d.]/g, '') + ')</b>Your app: ' + m[1] + '.' + m[2] + '.' + m[3] + '. ' + (window.DSRNative && typeof window.DSRNative.installUpdate === 'function' ? 'Tap Update.' : 'Tap Update, download and install it.') + '';
+      $('banUt').innerHTML = '<b>New version of Image DSR (' + String(v.version).replace(/[^\d.]/g, '') + ')</b>Your app: ' + m[1] + '.' + m[2] + '.' + m[3] + '. ' + (window.DSRNative && typeof window.DSRNative.installUpdate === 'function' ? 'Tap Update.' : 'Tap Update. When the download finishes, tap Open, then Update (not Install as new).') + '';
       $('banU').classList.add('on');
       // new app (1.0.10 on): download inside the app and open Android's "update" box; older app: download as before
       $('goU').onclick = () => {
