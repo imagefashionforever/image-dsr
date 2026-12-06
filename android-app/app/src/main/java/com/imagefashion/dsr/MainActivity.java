@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -202,6 +203,7 @@ public class MainActivity extends Activity {
         public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
             if (has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) {
                 cb.invoke(origin, true, false);
+                gpsHelp();                                  // allowed, but the phone's Location (GPS) is switched off?
                 return;
             }
             geoCallback = cb;
@@ -358,6 +360,7 @@ public class MainActivity extends Activity {
             geoCallback.invoke(geoOrigin, ok, false);
             geoCallback = null;
             if (!ok) blockedHelp(Manifest.permission.ACCESS_FINE_LOCATION, "Location");
+            else gpsHelp();
         } else if (req == REQ_CAMERA_PAGE && pagePermission != null) {
             if (ok) pagePermission.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
             else pagePermission.deny();
@@ -385,6 +388,40 @@ public class MainActivity extends Activity {
             .setPositiveButton("Open Settings", (d, w) -> openAppSettings())
             .setNegativeButton("Cancel", null)
             .show();
+    }
+
+    // ---------------------------------------------------------------------
+    // Phone's Location (GPS) switched off: the permission alone is not enough - offer the phone's Location settings
+    // ---------------------------------------------------------------------
+    boolean locationOn() {
+        try {
+            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            if (lm == null) return true;
+            if (Build.VERSION.SDK_INT >= 28) return lm.isLocationEnabled();
+            return lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+        } catch (Exception e) { return true; }
+    }
+
+    private long gpsAskedAt = 0;
+    void gpsHelp() {
+        if (locationOn() || isFinishing()) return;
+        long now = System.currentTimeMillis();
+        if (now - gpsAskedAt < 4000) return;               // one box, not two for the same try
+        gpsAskedAt = now;
+        new AlertDialog.Builder(this)
+            .setTitle("Turn on Location")
+            .setMessage("Image DSR needs your phone's Location (GPS). Tap \"Turn On\", switch on Location, then come back to the app and try again.")
+            .setPositiveButton("Turn On", (d, w) -> openLocationSettings())
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void openLocationSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (ActivityNotFoundException e) { toast("Open phone Settings > Location and switch it on."); }
     }
 
     private void openAppSettings() {
@@ -490,6 +527,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String appVersion() { return BuildConfig.VERSION_NAME; }
+
+        // the web app could not get the location: "1" = phone Location is on; "0" = off (the Turn On box is shown)
+        @JavascriptInterface
+        public String gpsHelp() {
+            if (locationOn()) return "1";
+            runOnUiThread(MainActivity.this::gpsHelp);
+            return "0";
+        }
 
         // "Open Settings" button of the web app's camera / location help: this app's page in phone Settings
         @JavascriptInterface
