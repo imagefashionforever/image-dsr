@@ -12,9 +12,10 @@ on:
 permissions:
   contents: write
 
+# one build at a time; a newer upload cancels a build still waiting / running (the newest files win)
 concurrency:
   group: build-apk
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -105,8 +106,13 @@ jobs:
           git config user.email "41898341+github-actions[bot]@users.noreply.github.com"
           git add image-dsr.apk app-version.json
           git commit -m "Image DSR app build ${{ github.run_number }}" || exit 0
-          git pull --rebase --autostash
-          git push
+          # another build finished first (two files uploaded one after the other): keep THIS build's APK, try a few times
+          for i in 1 2 3 4 5; do
+            git pull --rebase -X theirs --autostash && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 10))
+          done
+          exit 1
 
       - name: First build note
         if: steps.key.outputs.new == '1'
