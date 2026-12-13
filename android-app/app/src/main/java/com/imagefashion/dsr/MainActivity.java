@@ -1,6 +1,7 @@
 package com.imagefashion.dsr;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -9,6 +10,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
@@ -131,6 +135,88 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumeUpdate();          // back from "Install unknown apps" (Android may have restarted the app): install the update
+    }
+
+    // ---------------------------------------------------------------------
+    // App lock: the web app gets how long the app was in the background (minimised, screen off, another app) and
+    // asks for MPIN / fingerprint / face after 10 seconds. Camera / file picker opened by the app itself do not count.
+    // ---------------------------------------------------------------------
+    private long stopAt = 0;
+    private boolean ownLaunch = false;
+
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode, Bundle options) {
+        if (requestCode >= 0) ownLaunch = true;          // camera, file picker, "allow updates": the app comes back by itself
+        super.startActivityForResult(intent, requestCode, options);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        stopAt = ownLaunch || bioBusy ? 0 : System.currentTimeMillis();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        ownLaunch = false;
+        if (stopAt > 0 && web != null) {
+            long away = System.currentTimeMillis() - stopAt;
+            web.evaluateJavascript("window.dsrResume&&window.dsrResume(" + away + ")", null);
+        }
+        stopAt = 0;
+    }
+
+    // ---------------------------------------------------------------------
+    // Fingerprint / face (Android 10 and newer): Android's own box. When it is OK the web app gets the MPIN that was
+    // saved in this app (private to the app) at the last MPIN login, and logs in with it.
+    // ---------------------------------------------------------------------
+    private volatile boolean bioBusy = false;
+    private volatile String bioRes = "";
+
+    private android.content.SharedPreferences bioPrefs() { return getSharedPreferences("dsr_bio", MODE_PRIVATE); }
+
+    @SuppressLint("NewApi")       // only reached on Android 10+ (checked first)
+    boolean bioReady() {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        try {
+            BiometricManager bm = getSystemService(BiometricManager.class);
+            if (bm == null) return false;
+            int r = Build.VERSION.SDK_INT >= 30 ? bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) : bm.canAuthenticate();
+            return r == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception e) { return false; }
+    }
+
+    @SuppressLint("NewApi")
+    void bioStart(String uid) {
+        if (Build.VERSION.SDK_INT < 29 || bioBusy) return;
+        final String pin = bioPrefs().getString("pin", ""), who = bioPrefs().getString("uid", "");
+        if (pin.isEmpty() || !who.equalsIgnoreCase(uid == null ? "" : uid)) { bioRes = "err:Please log in with your MPIN once."; return; }
+        bioBusy = true;
+        bioRes = "";
+        try {
+            BiometricPrompt.Builder b = new BiometricPrompt.Builder(this)
+                    .setTitle("Unlock Image DSR")
+                    .setSubtitle("Use your fingerprint or face")
+                    .setConfirmationRequired(false)
+                    .setNegativeButton("Use MPIN", getMainExecutor(), (d, w) -> { bioRes = "cancel"; bioBusy = false; });
+            if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK);
+            b.build().authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                @Override
+                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) { bioRes = "ok:" + pin; bioBusy = false; }
+
+                @Override
+                public void onAuthenticationError(int code, CharSequence msg) {
+                    boolean cancel = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                            || code == BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON;
+                    bioRes = cancel ? "cancel" : "err:" + (msg == null ? "Fingerprint / face not available. Please use your MPIN." : msg + " Please use your MPIN.");
+                    bioBusy = false;
+                }
+            });
+        } catch (Exception e) {
+            bioRes = "err:Fingerprint / face not available. Please use your MPIN.";
+            bioBusy = false;
+        }
     }
 
     @Override
@@ -733,6 +819,39 @@ public class MainActivity extends Activity {
         public String queueSale(String id, String entryJson, String label, String uid) {
             return SaleSync.add(MainActivity.this, id, entryJson, label, uid) ? "1" : "0";
         }
+
+        // ---- fingerprint / face ----
+        @JavascriptInterface
+        public String bioAvailable(String uid) {
+            String who = bioPrefs().getString("uid", "");
+            return bioReady() && !bioPrefs().getString("pin", "").isEmpty() && who.equalsIgnoreCase(uid == null ? "" : uid) ? "1" : "0";
+        }
+
+        @JavascriptInterface
+        public String bioStart(String uid) {
+            if (!bioReady()) return "0";
+            bioRes = "";
+            runOnUiThread(() -> MainActivity.this.bioStart(uid));
+            return "1";
+        }
+
+        // "" = still open; "ok:<mpin>" / "cancel" / "err:<message>" (given once)
+        @JavascriptInterface
+        public String bioResult() {
+            if (bioBusy) return "";
+            String r = bioRes;
+            bioRes = "";
+            return r == null || r.isEmpty() ? "" : r;
+        }
+
+        @JavascriptInterface
+        public void bioSave(String uid, String pin) {
+            if (uid == null || uid.isEmpty() || pin == null || !pin.matches("\\d{4}")) return;
+            bioPrefs().edit().putString("uid", uid).putString("pin", pin).apply();
+        }
+
+        @JavascriptInterface
+        public void bioClear() { bioPrefs().edit().clear().apply(); }
 
         @JavascriptInterface
         public String queuePending() { return SaleSync.pending(MainActivity.this); }
