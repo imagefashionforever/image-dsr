@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- in-app update: the app opens Android's "update this app" box for its own new APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
