@@ -207,8 +207,8 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onAuthenticationError(int code, CharSequence msg) {
-                    boolean cancel = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
-                            || code == BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON;
+                    // ("Use MPIN" is the negative button above: it does not come here)
+                    boolean cancel = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED;
                     bioRes = cancel ? "cancel" : "err:" + (msg == null ? "Fingerprint / face not available. Please use your MPIN." : msg + " Please use your MPIN.");
                     bioBusy = false;
                 }
