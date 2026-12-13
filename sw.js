@@ -1,8 +1,9 @@
 // Image DSR launcher - keeps the small launcher page working, the DSR app itself always loads live
 // v6: the launcher page opens at once from the phone copy and is refreshed in the background
 //     (before, every open waited for GitHub first - slow on a weak network)
-const CACHE = 'image-dsr-v6';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon-32.png', './favicon-64.png', './favicon-128.png', './favicon.ico'];
+// v7: app.html (the app page that works without internet) is kept too, and each page is kept under its own name
+const CACHE = 'image-dsr-v7';
+const SHELL = ['./', './index.html', './app.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon-32.png', './favicon-64.png', './favicon-128.png', './favicon.ico'];
 self.addEventListener('install', () => { caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {}); self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -18,9 +19,9 @@ self.addEventListener('fetch', e => {
   });
   if (page) {
     // page: phone copy at once (if there is one), newest copy saved for the next open; first open / no copy: from GitHub
-    const key = e.request.mode === 'navigate' ? './index.html' : e.request;
+    const key = e.request.mode === 'navigate' ? (/\/app\.html$/.test(u.pathname) ? './app.html' : './index.html') : e.request;
     e.respondWith(caches.match(key).then(hit => {
-      const net = fresh(key).catch(() => hit || caches.match('./index.html'));
+      const net = fresh(key).catch(() => hit || caches.match(key === './app.html' ? './app.html' : './index.html'));
       if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
       return net;
     }));
