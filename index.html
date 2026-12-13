@@ -165,6 +165,8 @@
   const $ = id => document.getElementById(id);
   // the opening screen goes when the app inside says "ready" (its first screen is drawn); at the latest after 30 s
   const splOut = () => { const l = $('load'); if (!l || l.classList.contains('out')) return; l.classList.add('out'); setTimeout(() => l.remove(), 500); };
+  // the Android app is back on the screen after 'ms' in the background: the app page decides (lock after 10 seconds)
+  window.dsrResume = ms => { try { document.getElementById('app').contentWindow.postMessage({ dsr: 'resume', away: +ms || 0 }, location.origin); } catch (e) {} };
   window.addEventListener('message', e => { if ((/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(e.origin) || e.origin === location.origin) && e.data && e.data.dsr === 'ready') splOut(); });
   setTimeout(splOut, 30000);
 
@@ -210,7 +212,7 @@
       // the app page asks the Android app for something (only these actions)
       const N = window.DSRNative, m = String(e.data.m || ''), a = Array.isArray(e.data.a) ? e.data.a : [];
       let r = '';
-      if (N && ['getPushToken', 'appVersion', 'saveFile', 'shareFile', 'openUrl', 'setSecure', 'queueSale', 'queuePending', 'queueDone', 'setSyncKey'].indexOf(m) >= 0 && typeof N[m] === 'function') {
+      if (N && ['getPushToken', 'appVersion', 'saveFile', 'shareFile', 'openUrl', 'setSecure', 'queueSale', 'queuePending', 'queueDone', 'setSyncKey', 'bioAvailable', 'bioStart', 'bioResult', 'bioSave', 'bioClear'].indexOf(m) >= 0 && typeof N[m] === 'function') {
         try { r = N[m].apply(N, a.map(x => x == null ? '' : String(x))); } catch (x) { r = ''; }
       }
       e.source.postMessage({ dsr: 'native-reply', id: e.data.id, r: r == null ? '' : String(r) }, e.origin);
