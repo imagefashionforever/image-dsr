@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setUserAgentString(s.getUserAgentString() + UA_TAG);
+        s.setCacheMode(online() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);   // no internet: the saved app pages open
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -106,8 +107,18 @@ public class MainActivity extends Activity {
         if (web.getUrl() == null) web.loadUrl(START_URL);
 
         PushService.ensureChannel(this);
+        SaleSync.schedule(this);                 // entries still waiting on this phone (sent once there is internet)
         askNotificationPermission();
         refreshPushToken();
+    }
+
+    @SuppressWarnings("deprecation")
+    boolean online() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo n = cm == null ? null : cm.getActiveNetworkInfo();
+            return n == null || n.isConnected();
+        } catch (Exception e) { return true; }
     }
 
     @Override
@@ -193,9 +204,21 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        // the page is open (from the phone's copy or the internet): everything after it goes to the internet as usual
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (view.getSettings().getCacheMode() != WebSettings.LOAD_DEFAULT) view.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
+        }
+
         @Override
         public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
             if (!req.isForMainFrame()) return;
+            // no internet: try the copy of the app saved on the phone once before the "No internet" page
+            if (view.getSettings().getCacheMode() != WebSettings.LOAD_CACHE_ONLY && START_URL.equals(String.valueOf(req.getUrl()))) {
+                view.getSettings().setCacheMode(WebSettings.LOAD_CACHE_ONLY);
+                view.post(() -> view.loadUrl(START_URL));
+                return;
+            }
             String html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
                     + "<body style='font-family:sans-serif;text-align:center;padding:60px 20px;color:#1f1a2b;background:#f5f3f8'>"
                     + "<h2 style='color:#9c1b74'>No internet</h2><p>Please check your mobile data / Wi-Fi.</p>"
@@ -704,6 +727,21 @@ public class MainActivity extends Activity {
             if (b64 == null || b64.length() > 40_000_000) { toast("File is too large."); return; }
             runOnUiThread(() -> MainActivity.this.shareFile(b64, name, mime, text));
         }
+
+        // ---- sale entries made without internet (SaleSync sends them, also when the app is closed) ----
+        @JavascriptInterface
+        public String queueSale(String id, String entryJson, String label, String uid) {
+            return SaleSync.add(MainActivity.this, id, entryJson, label, uid) ? "1" : "0";
+        }
+
+        @JavascriptInterface
+        public String queuePending() { return SaleSync.pending(MainActivity.this); }
+
+        @JavascriptInterface
+        public void queueDone(String id) { if (id != null) SaleSync.done(MainActivity.this, id); }
+
+        @JavascriptInterface
+        public String setSyncKey(String key, String api, String uid) { return SaleSync.setKey(MainActivity.this, key, api, uid) ? "1" : "0"; }
 
         @JavascriptInterface
         public void openUrl(String url) {
