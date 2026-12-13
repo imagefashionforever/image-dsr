@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image DSR</title>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:#f5f3f8;color:#4b3d5c;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center}
+#m{font-size:14px;padding:24px;max-width:340px}#m b{color:#9c1b74}</style>
+</head>
+<body>
+<div id="m">Opening Image DSR&hellip;</div>
+<script>
+// Image DSR - the app page that also works WITHOUT internet.
+// It takes the newest app code from Google (the /exec link below, ?raw=index) and keeps a copy on the phone;
+// with no internet the phone copy opens. The app then talks to Google itself (doPost) and keeps each screen's last data.
+(function () {
+  var API = 'https://script.google.com/macros/s/AKfycbzPmnCgugVUtT0TlRGaT_A9yEuz4H2claaL_iFXx-XmUjPmNkwRomZ031KHk3tKIFtb-g/exec';
+  window.DSR_API = API;
+  try { localStorage.setItem('dsr_api', API); } catch (e) {}
+  var CK = 'dsr-app-code', KEY = location.origin + '/__dsr_app/index.html';
+  var ok = function (t) { return !!t && t.length > 100000 && t.indexOf('END OF FILE') > 0; };
+  var show = function (t) {
+    t = t.replace(/<head>/i, '<head><meta name="viewport" content="width=device-width, initial-scale=1">');
+    document.open(); document.write(t); document.close();
+  };
+  var fresh = function (ms) {
+    return Promise.race([
+      fetch(API + '?raw=index&t=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : null; }),
+      new Promise(function (r) { setTimeout(function () { r(null); }, ms); })
+    ]).catch(function () { return null; });
+  };
+  var save = function (t) { return caches.open(CK).then(function (c) { return c.put(KEY, new Response(t, { headers: { 'Content-Type': 'text/html' } })); }).catch(function () {}); };
+  var cached = function () { return ('caches' in window ? caches.open(CK).then(function (c) { return c.match(KEY); }).then(function (r) { return r ? r.text() : null; }) : Promise.resolve(null)).catch(function () { return null; }); };
+  cached().then(function (old) {
+    // phone copy there: it opens AT ONCE (no waiting for Google); the newest code is fetched in the background
+    // and used from the next opening of the app
+    if (ok(old)) { show(old); fresh(90000).then(function (x) { if (ok(x) && x !== old) save(x); }); return; }
+    // first opening on this phone: the code comes from Google (needs internet once)
+    fresh(40000).then(function (t) {
+      if (ok(t)) { save(t); show(t); return; }
+      document.getElementById('m').innerHTML = '<b>No internet.</b><br>Open Image DSR once with internet on this phone; after that it opens without internet too.' +
+        '<br><br><a href="" onclick="location.reload();return false">Try again</a>';
+    });
+  });
+})();
+</script>
+</body>
+</html>
