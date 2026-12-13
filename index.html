@@ -99,8 +99,9 @@
 <!-- =========================================================
      PUT YOUR APPS SCRIPT WEB APP LINK HERE (Deploy > Manage deployments > Web app URL, ends with /exec)
      ========================================================= -->
-<iframe id="app" title="Image DSR" credentialless allow="camera; microphone; clipboard-read; clipboard-write; geolocation; web-share"
-        src="https://script.google.com/macros/s/AKfycbzPmnCgugVUtT0TlRGaT_A9yEuz4H2claaL_iFXx-XmUjPmNkwRomZ031KHk3tKIFtb-g/exec"></iframe>
+<!-- app.html: the app page that works without internet too (it takes the app code from the /exec link written inside app.html) -->
+<iframe id="app" title="Image DSR" allow="camera; microphone; clipboard-read; clipboard-write; geolocation; web-share"
+        src="app.html"></iframe>
 
 <!-- Browser can install: one-tap Install -->
 <div class="ban" id="banA">
@@ -164,7 +165,7 @@
   const $ = id => document.getElementById(id);
   // the opening screen goes when the app inside says "ready" (its first screen is drawn); at the latest after 30 s
   const splOut = () => { const l = $('load'); if (!l || l.classList.contains('out')) return; l.classList.add('out'); setTimeout(() => l.remove(), 500); };
-  window.addEventListener('message', e => { if (/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(e.origin) && e.data && e.data.dsr === 'ready') splOut(); });
+  window.addEventListener('message', e => { if ((/^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(e.origin) || e.origin === location.origin) && e.data && e.data.dsr === 'ready') splOut(); });
   setTimeout(splOut, 30000);
 
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -179,7 +180,7 @@
   // Its own memory is wiped each time, so it keeps MPIN etc. here (only keys starting with dsr_).
   const APP_ORIGIN = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
   window.addEventListener('message', e => {
-    if (!APP_ORIGIN.test(e.origin) || !e.data || !e.data.dsr) return;
+    if (!(APP_ORIGIN.test(e.origin) || e.origin === location.origin) || !e.data || !e.data.dsr) return;     // app.html is on this site
     if (e.data.dsr === 'hello') {
       const data = {};
       try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^dsr_/.test(k) && !/^dsr_a2hs/.test(k)) data[k] = localStorage.getItem(k); } } catch (x) {}
@@ -209,7 +210,7 @@
       // the app page asks the Android app for something (only these actions)
       const N = window.DSRNative, m = String(e.data.m || ''), a = Array.isArray(e.data.a) ? e.data.a : [];
       let r = '';
-      if (N && ['getPushToken', 'appVersion', 'saveFile', 'shareFile', 'openUrl', 'setSecure'].indexOf(m) >= 0 && typeof N[m] === 'function') {
+      if (N && ['getPushToken', 'appVersion', 'saveFile', 'shareFile', 'openUrl', 'setSecure', 'queueSale', 'queuePending', 'queueDone', 'setSyncKey'].indexOf(m) >= 0 && typeof N[m] === 'function') {
         try { r = N[m].apply(N, a.map(x => x == null ? '' : String(x))); } catch (x) { r = ''; }
       }
       e.source.postMessage({ dsr: 'native-reply', id: e.data.id, r: r == null ? '' : String(r) }, e.origin);
